@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.2] - 2026-10-21
+
+- Require patched Node.js for native verification and CI tooling.
+- Preserve the existing drift checks, bounded discovery, JSON reports, and exit contracts.
+
 ## [1.1.1] - 2026-10-14
 
 - Derive the CLI version banner from the shared version source and verify it against package metadata in both runtime modes. The 1.1.0 package contained the updated capability code but retained the old CLI banner. Published 1.1.0 bytes remain unchanged.
