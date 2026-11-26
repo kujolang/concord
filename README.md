@@ -42,7 +42,7 @@ kujo run concord.kujo -- scan --dir /path/to/other-project
 
 Concord recognizes copyable Kujo, Cargo, Git, shell, Node, npm, npx, and standalone Tribunal command examples in fenced README and recursively discovered docs blocks. It compares documented Kujo subcommands with explicit subcommand dispatch in the configured CLI entry source without executing repository code. Version comparison reads versioned Markdown changelog headings, excluding incidental dependency versions in unreleased prose. JavaScript package metadata uses structured JSON parsing; supported YAML/TOML metadata uses exact-key, line-aware scalar extraction.
 
-Recursive docs, Eval, and example discovery is deterministic and bounded to depth 4, 256 matching files, and 2,048 visited directory entries per discovery root. Canonical path checks prevent traversal through symlinks outside that root. Text artifacts larger than 1 MiB are reported as high-severity incomplete-scan findings instead of being read or silently truncated.
+Recursive docs, Eval, and example discovery is deterministic and bounded to depth 4, 256 matching files, and 2,048 visited directory entries per discovery root. Directory enumeration applies the entry ceiling while reading the directory. Artifacts must resolve within the selected project. Concord reads text through the runtime’s rooted file API and reports text artifacts larger than 1 MiB as incomplete-scan findings. Output files are published atomically.
 
 ## Commands
 
@@ -124,7 +124,7 @@ The native gate needs Node.js 24+ and the released Kujo 1.8.1 runtime. It runs
 106 assertions in both VM and interpreter modes in fresh temporary copies, proves
 that an intentional failed assertion exits nonzero, and checks real CLI JSON,
 Markdown, exit codes and non-execution of project source. `./kujo test` routes to
-this gate when `KUJO_RUNTIME_BIN` is configured. Plain `kujo test` is a snapshot
+this gate when `KUJO_RUNTIME_BIN` is configured. Other wrapper commands run the published runtime from the invoking directory, so relative target and output paths stay there. Plain `kujo test` is a snapshot
 command and is not the native assertion gate. The continuous loop uses the same
 verified gate. No test fixtures are written into the checkout.
 
@@ -189,7 +189,7 @@ Artifacts are written under `.dogfood/concord/loop/`:
 - `.dogfood/concord/loop/trend/latest-summary.md`
 - `.dogfood/concord/loop/upstream-issue-drafts.md`
 
-Each cycle uses a unique run directory, artifact names are collision-safe within a repository matrix, and high-severity findings remain normal scan results rather than being mislabeled as scan failures. The trend JSONL is bounded to 10,000 rows by default; use `--trend-max-records 0` only when unbounded retention is intentional.
+Each cycle uses a unique run directory. It validates report JSON, records incomplete scans as failures for the affected repository, and continues the matrix. A publication lock serializes shared trend and summary updates. After a forced process kill, clear a leftover `.publish.lock` only after confirming that the loop has stopped. Upstream draft indexes refer to current high or critical findings and their run artifacts. The trend JSONL is bounded to 10,000 rows by default; use `--trend-max-records 0` only when unbounded retention is intentional.
 
 ## Project Structure
 
