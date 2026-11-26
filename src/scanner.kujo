@@ -1,6 +1,6 @@
 # Concord — artifact scanner (file discovery and detection)
 
-from src.common import read_file_safe, file_has_extension, is_truthy, trim_space, artifact_exceeds_scan_limit
+from src.common import read_file_safe, file_has_extension, is_truthy, trim_space, artifact_exceeds_scan_limit, project_relative_path, read_project_file
 
 # --- Repository detection ---
 
@@ -30,26 +30,53 @@ func matches_any_extension(path, extensions) {
 	return 0
 }
 
-func path_stays_within(root_abs, path) {
-	try {
-		candidate_abs := replace(path_absolute(path), "\\", "/")
-		root := replace(root_abs, "\\", "/")
-		if candidate_abs == root { return 1 }
-		mut prefix := root
-		if is_truthy(ends_with(prefix, "/")) == 0 { prefix = prefix + "/" }
-		return is_truthy(starts_with(candidate_abs, prefix))
-	} except err {
-		return 0
+func regular_project_file(root_path, path) {
+	return is_truthy(project_relative_path(root_path, path) != "" && path_is_file(path))
+}
+
+func empty_discovery(truncated) {
+	return {"files": [], "oversized": [], "visited": 0, "truncated": truncated, "max_depth": 4, "max_files": 256, "max_entries": 2048}
+}
+
+func discover_project_directory(root_path, name, extensions) {
+	path := join_path(root_path, name)
+	if is_truthy(path_is_dir(path)) == 0 { return empty_discovery(0) }
+	if project_relative_path(root_path, path) == "" { return empty_discovery(1) }
+	return discover_files_bounded(path, extensions)
+}
+
+# The native walker stops reading directory entries at its ceiling rather
+# than allocating and sorting the full directory before applying the limit.
+func bounded_directory_entries(root_parent, dir_path, remaining) {
+	if remaining < 1 { return {"ok": false, "names": []} }
+	relative := project_relative_path(root_parent, dir_path)
+	if relative == "" || relative == "." { return {"ok": false, "names": []} }
+	mut cursor := ""
+	mut names := []
+	mut more := true
+	while more {
+		try {
+			page := list_dir_beneath(root_parent, relative, cursor, "", to_int(min(1000, remaining)), remaining)
+			if type(page) != "dict" { return {"ok": false, "names": []} }
+			names = concat(names, page["names"])
+			cursor = page["next_cursor"]
+			more = page["truncated"]
+		} except err {
+			return {"ok": false, "names": []}
+		}
 	}
+	return {"ok": true, "names": names}
 }
 
 export func discover_files_bounded(root_path, extensions) {
 	mut files := []
 	mut oversized := []
 	if is_truthy(path_is_dir(root_path)) == 0 {
-		return {"files": files, "oversized": oversized, "visited": 0, "truncated": 0, "max_depth": 4, "max_files": 256, "max_entries": 2048}
+		return empty_discovery(0)
 	}
 	root_abs := path_absolute(root_path)
+	root_parent := dirname(root_abs)
+	mut seen_dirs := {}
 	mut pending_dirs := [root_path]
 	mut pending_depths := [0]
 	mut next_dir := 0
@@ -59,7 +86,12 @@ export func discover_files_bounded(root_path, extensions) {
 		dir_path := pending_dirs[next_dir]
 		depth := pending_depths[next_dir]
 		next_dir = next_dir + 1
-		mut entries := sort(list_dir(dir_path))
+		page := bounded_directory_entries(root_parent, dir_path, 2048 - visited)
+		if page["ok"] == false {
+			truncated = 1
+			break
+		}
+		entries := page["names"]
 		mut i := 0
 		while i < len(entries) {
 			if visited >= 2048 || len(files) + len(oversized) >= 256 {
@@ -68,15 +100,21 @@ export func discover_files_bounded(root_path, extensions) {
 			}
 			visited = visited + 1
 			path := join_path(dir_path, entries[i])
-			if path_stays_within(root_abs, path) == 1 {
+			relative := project_relative_path(root_abs, path)
+			if relative != "" {
 				if is_truthy(path_is_dir(path)) == 1 {
+					if has_key(seen_dirs, relative) == 1 || relative == "." {
+						i = i + 1
+						continue
+					}
+					seen_dirs[relative] = true
 					if depth >= 4 {
 						truncated = 1
 					} else {
 						pending_dirs = push(pending_dirs, path)
 						pending_depths = push(pending_depths, depth + 1)
 					}
-				} else if matches_any_extension(path, extensions) == 1 {
+				} else if matches_any_extension(path, extensions) == 1 && is_truthy(path_is_file(path)) == 1 {
 					if artifact_exceeds_scan_limit(path) == 1 {
 						oversized = push(oversized, path)
 					} else {
@@ -106,7 +144,7 @@ export func find_readme(dir_path) {
 	mut i := 0
 	while i < len(candidates) {
 		p := join_path(dir_path, candidates[i])
-		if is_truthy(file_exists(p)) == 1 {
+		if regular_project_file(dir_path, p) == 1 {
 			return p
 		}
 		i = i + 1
@@ -115,30 +153,34 @@ export func find_readme(dir_path) {
 }
 
 export func find_docs_files(dir_path) {
-	docs_dir := join_path(dir_path, "docs")
-	result := discover_files_bounded(docs_dir, [".md", ".mdx", ".rst"])
+	result := discover_docs_files(dir_path)
 	return result["files"]
 }
 
 export func discover_docs_files(dir_path) {
-	return discover_files_bounded(join_path(dir_path, "docs"), [".md", ".mdx", ".rst"])
+	return discover_project_directory(dir_path, "docs", [".md", ".mdx", ".rst"])
+}
+
+export func discover_spec_files(dir_path) {
+	abs_root := path_absolute(dir_path)
+	page := bounded_directory_entries(dirname(abs_root), abs_root, 2048)
+	if page["ok"] == false { return {"files": [], "truncated": 1, "max_depth": 0, "max_files": 256} }
+	mut result := []
+	for name in page["names"] {
+		if file_has_extension(name, ".spec.yml") == 0 && file_has_extension(name, ".spec.yaml") == 0 { continue }
+		path := join_path(dir_path, name)
+		if regular_project_file(dir_path, path) == 1 {
+			if len(result) >= 256 {
+				return {"files": result, "truncated": 1, "max_depth": 0, "max_files": 256}
+			}
+			result = push(result, path)
+		}
+	}
+	return {"files": result, "truncated": 0, "max_depth": 0, "max_files": 256}
 }
 
 export func find_spec_files(dir_path) {
-	mut result := []
-	mut entries := list_dir(dir_path)
-	mut i := 0
-	while i < len(entries) {
-		name := entries[i]
-		mut is_spec := 0
-		if file_has_extension(name, ".spec.yml") == 1 { is_spec = 1 }
-		if file_has_extension(name, ".spec.yaml") == 1 { is_spec = 1 }
-		if is_spec == 1 {
-			result = push(result, join_path(dir_path, name))
-		}
-		i = i + 1
-	}
-	return result
+	return discover_spec_files(dir_path)["files"]
 }
 
 export func discover_eval_files(dir_path) {
@@ -147,16 +189,16 @@ export func discover_eval_files(dir_path) {
 	mut truncated := 0
 	mut visited := 0
 	# Check for eval suite JSON files in tests/ or eval_results/
-	mut check_dirs := [join_path(dir_path, "tests"), join_path(dir_path, "eval_results"), join_path(dir_path, "examples")]
+	mut check_dirs := ["tests", "eval_results", "examples"]
 	mut d := 0
 	while d < len(check_dirs) {
 		check_dir := check_dirs[d]
-		discovery := discover_files_bounded(check_dir, [".json"])
+		discovery := discover_project_directory(dir_path, check_dir, [".json"])
 		mut discovered := discovery["files"]
 		mut j := 0
 		while j < len(discovered) {
 			full_path := discovered[j]
-			content := read_file_safe(full_path)
+			content := read_project_file(dir_path, full_path)
 			mut is_eval := 0
 			if is_truthy(contains(content, "\"checks\"")) == 1 { is_eval = 1 }
 			if is_truthy(contains(content, "\"suite\"")) == 1 { is_eval = 1 }
@@ -185,22 +227,22 @@ export func find_manifest_files(dir_path) {
 	mut result := []
 	# kennel.toml
 	kennel_toml := join_path(dir_path, "kennel.toml")
-	if is_truthy(file_exists(kennel_toml)) == 1 {
+	if regular_project_file(dir_path, kennel_toml) == 1 {
 		result = push(result, kennel_toml)
 	}
 	# kujo.toml
 	kujo_toml := join_path(dir_path, "kujo.toml")
-	if is_truthy(file_exists(kujo_toml)) == 1 {
+	if regular_project_file(dir_path, kujo_toml) == 1 {
 		result = push(result, kujo_toml)
 	}
 	# Cargo.toml (Rust projects)
 	cargo_toml := join_path(dir_path, "Cargo.toml")
-	if is_truthy(file_exists(cargo_toml)) == 1 {
+	if regular_project_file(dir_path, cargo_toml) == 1 {
 		result = push(result, cargo_toml)
 	}
 	# package.json (JS projects)
 	pkg_json := join_path(dir_path, "package.json")
-	if is_truthy(file_exists(pkg_json)) == 1 {
+	if regular_project_file(dir_path, pkg_json) == 1 {
 		result = push(result, pkg_json)
 	}
 	return result
@@ -211,7 +253,7 @@ export func find_changelog(dir_path) {
 	mut i := 0
 	while i < len(candidates) {
 		p := join_path(dir_path, candidates[i])
-		if is_truthy(file_exists(p)) == 1 {
+		if regular_project_file(dir_path, p) == 1 {
 			return p
 		}
 		i = i + 1
@@ -224,7 +266,7 @@ export func find_example_files(dir_path) {
 }
 
 export func discover_example_files(dir_path) {
-	return discover_files_bounded(join_path(dir_path, "examples"), [])
+	return discover_project_directory(dir_path, "examples", [])
 }
 
 export func find_cli_entry(dir_path) {
@@ -233,12 +275,12 @@ export func find_cli_entry(dir_path) {
 	mut m := 0
 	while m < len(manifests) {
 		manifest_path := manifests[m]
-		if is_truthy(file_exists(manifest_path)) == 1 {
-			content := read_file_safe(manifest_path)
+		if regular_project_file(dir_path, manifest_path) == 1 {
+			content := read_project_file(dir_path, manifest_path)
 			entry := extract_toml_field(content, "entry")
 			if entry != "" {
 				entry_path := join_path(dir_path, entry)
-				if is_truthy(file_exists(entry_path)) == 1 { return entry_path }
+				if regular_project_file(dir_path, entry_path) == 1 { return entry_path }
 			}
 		}
 		m = m + 1
@@ -246,12 +288,12 @@ export func find_cli_entry(dir_path) {
 
 	# Some early packages used a root-level script named after the package.
 	kennel_toml := join_path(dir_path, "kennel.toml")
-	if is_truthy(file_exists(kennel_toml)) == 1 {
-		content := read_file_safe(kennel_toml)
+	if regular_project_file(dir_path, kennel_toml) == 1 {
+		content := read_project_file(dir_path, kennel_toml)
 		name := extract_toml_field(content, "name")
 		if name != "" {
 			named_entry := join_path(dir_path, name + ".kujo")
-			if is_truthy(file_exists(named_entry)) == 1 { return named_entry }
+			if regular_project_file(dir_path, named_entry) == 1 { return named_entry }
 		}
 	}
 
@@ -260,7 +302,7 @@ export func find_cli_entry(dir_path) {
 	mut i := 0
 	while i < len(candidates) {
 		p := join_path(dir_path, candidates[i])
-		if is_truthy(file_exists(p)) == 1 {
+		if regular_project_file(dir_path, p) == 1 {
 			return p
 		}
 		i = i + 1
@@ -496,7 +538,11 @@ export func get_cli_help_commands(entry_script, kujo_bin) {
 		return cmds
 	}
 
-	content := read_file_safe(entry_script)
+	return extract_cli_source_commands(read_file_safe(entry_script))
+}
+
+export func extract_cli_source_commands(content) {
+	mut cmds := []
 	mut matches := regex_find_all(content, "subcommand\\s*==\\s*\"([a-z][a-z0-9_-]+)\"")
 	mut i := 0
 	while i < len(matches) {

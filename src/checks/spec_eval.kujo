@@ -1,19 +1,26 @@
 # Concord — Spec ↔ Eval alignment checks
 
-from src.common import read_file_safe
-from src.scanner import find_spec_files, discover_eval_files
+from src.common import read_project_file
+from src.scanner import discover_spec_files, discover_eval_files
 from src.checks.shared import assess_artifacts, discovery_limit_finding
 
 export func check_spec_eval(dir_path) {
 	mut findings := []
 
-	mut spec_candidates := find_spec_files(dir_path)
+	spec_discovery := discover_spec_files(dir_path)
+	mut spec_candidates := spec_discovery["files"]
 	spec_assessment := assess_artifacts(spec_candidates, "spec-eval-alignment")
 	mut spec_files := spec_assessment["paths"]
 	mut i := 0
 	while i < len(spec_assessment["findings"]) {
 		findings = push(findings, spec_assessment["findings"][i])
 		i = i + 1
+	}
+
+	if spec_discovery["truncated"] == 1 {
+		finding := discovery_limit_finding("spec-eval-alignment", dir_path, spec_discovery["max_depth"], spec_discovery["max_files"])
+		finding["id"] = "spec-eval-alignment-spec-discovery-truncated"
+		findings = push(findings, finding)
 	}
 
 	eval_discovery := discover_eval_files(dir_path)
@@ -77,7 +84,7 @@ export func check_spec_eval(dir_path) {
 		if has_eval {
 			mut s := 0
 			while s < len(spec_files) {
-				spec_content := read_file_safe(spec_files[s])
+				spec_content := read_project_file(dir_path, spec_files[s])
 				# Extract acceptance criteria from spec
 				mut criteria_matches := regex_find_all(spec_content, "acceptance_criteria:")
 				mut has_criteria := len(criteria_matches) > 0
@@ -85,7 +92,7 @@ export func check_spec_eval(dir_path) {
 				# Check each eval file for check names
 				mut e := 0
 				while e < len(eval_files) {
-					eval_content := read_file_safe(eval_files[e])
+					eval_content := read_project_file(dir_path, eval_files[e])
 					mut check_count := 0
 					# Count "name" fields that look like check names
 					mut name_matches := regex_find_all(eval_content, "\"name\":\\s*\"([^\"]+)\"")

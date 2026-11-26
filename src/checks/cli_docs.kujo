@@ -1,7 +1,7 @@
 # Concord — CLI ↔ Docs alignment checks
 
-from src.common import read_file_safe
-from src.scanner import find_readme, find_cli_entry, find_manifest_files, extract_fenced_commands, get_cli_help_commands, command_invokes_entry, command_has_token, discover_docs_files
+from src.common import read_project_file
+from src.scanner import find_readme, find_cli_entry, find_manifest_files, extract_fenced_commands, extract_cli_source_commands, command_invokes_entry, command_has_token, discover_docs_files
 from src.checks.shared import assess_artifacts, discovery_limit_finding
 
 func append_items(items, new_items) {
@@ -60,13 +60,13 @@ export func check_cli_docs(dir_path, kujo_bin) {
 	if len(entry_paths) > 0 { entry_script = entry_paths[0] } else { entry_script = "" }
 
 	mut cli_commands := []
-	if entry_script != "" { cli_commands = get_cli_help_commands(entry_script, kujo_bin) }
+	if entry_script != "" { cli_commands = extract_cli_source_commands(read_project_file(dir_path, entry_script)) }
 
 	mut documented_command_count := 0
 	mut d := 0
 	while d < len(doc_paths) {
 		doc_path := doc_paths[d]
-		doc_commands := extract_fenced_commands(read_file_safe(doc_path))
+		doc_commands := extract_fenced_commands(read_project_file(dir_path, doc_path))
 		documented_command_count = documented_command_count + len(doc_commands)
 		if len(cli_commands) > 0 {
 			mut i := 0

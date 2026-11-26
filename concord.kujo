@@ -46,7 +46,7 @@ func print_unknown_category(category) {
 func write_or_print(output_path, written_message, output) {
 	if output_path != "" {
 		try {
-			write_file(output_path, output)
+			write_file_atomic(output_path, output, true)
 			print(written_message + sanitize_terminal_text(output_path))
 			return 1
 		} except err {

@@ -1,6 +1,6 @@
 # Concord — Manifest ↔ Docs alignment checks
 
-from src.common import read_file_safe, is_truthy
+from src.common import read_project_file, is_truthy
 from src.scanner import find_readme, find_manifest_files, extract_toml_field, extract_json_string_field, extract_badge_version
 from src.checks.shared import assess_artifacts
 
@@ -64,12 +64,12 @@ export func check_manifest_docs(dir_path) {
 	}
 	readme_path = readme_assessment["paths"][0]
 
-	readme_content := read_file_safe(readme_path)
+	readme_content := read_project_file(dir_path, readme_path)
 
 	mut m := 0
 	while m < len(manifest_files) {
 		manifest_path := manifest_files[m]
-		manifest_content := read_file_safe(manifest_path)
+		manifest_content := read_project_file(dir_path, manifest_path)
 
 		# Extract package name from manifest
 		mut manifest_name := ""

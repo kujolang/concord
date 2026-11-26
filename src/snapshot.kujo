@@ -1,6 +1,6 @@
 # Admission for host-owned, symlink-free private snapshots. This preflight does
 # not copy files, run checks, grant permissions, or sandbox the normal CLI.
-from src.common import read_file_safe
+from src.common import read_project_file
 from src.scanner import extract_toml_field, find_readme, extract_fenced_commands, option_reference_value
 
 export func snapshot_relative_reference(value) {
@@ -18,7 +18,7 @@ export func snapshot_relative_reference(value) {
 export func validate_snapshot_references(dir_path) {
 	mut issues := []
 	for name in ["kennel.toml", "kujo.toml"] {
-		content := read_file_safe(join_path(dir_path, name))
+		content := read_project_file(dir_path, join_path(dir_path, name))
 		entry := extract_toml_field(content, "entry")
 		if entry != "" && !snapshot_relative_reference(entry) {
 			issues = push(issues, {"artifact": name, "field": "entry", "reason": "Snapshot entry must be a portable relative path without parent traversal."})
@@ -32,7 +32,7 @@ export func validate_snapshot_references(dir_path) {
 	}
 	readme := find_readme(dir_path)
 	if readme != "" {
-		commands := extract_fenced_commands(read_file_safe(readme))
+		commands := extract_fenced_commands(read_project_file(dir_path, readme))
 		for command in commands {
 			references := regex_find_all(command, "(?:--dir|--output|-o|--file|-f|--config|-c)\\s+(\"[^\"]+\"|'[^']+'|\\S+)")
 			for reference in references {

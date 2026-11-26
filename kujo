@@ -14,18 +14,6 @@ if [[ "${1:-}" == "test" ]]; then
 	exec node "$(cd "$(dirname "$0")" && pwd)/scripts/verify-native.mjs"
 fi
 
-tmp_dir="$(mktemp -d)"
-cleanup() {
-	rm -rf "$tmp_dir"
-}
-trap cleanup EXIT
-
-rsync -a --exclude='.git' --exclude='.dogfood/concord/loop/runs' --exclude='target' ./ "$tmp_dir/"
-
-alt_ext="$(printf '%b' '\162\165\146\146')"
-find "$tmp_dir" -type f -name '*.kujo' -print0 | while IFS= read -r -d '' kujo_file; do
-	cp "$kujo_file" "${kujo_file%.kujo}.${alt_ext}"
-done
-
-cd "$tmp_dir"
-"$KUJO_RUNTIME_BIN" "$@"
+# Published runtimes run .kujo sources directly. Keep the invoking directory
+# so relative target and report paths refer to the user's checkout.
+exec "$KUJO_RUNTIME_BIN" "$@"

@@ -1,6 +1,6 @@
 # Concord — Version consistency checks
 
-from src.common import read_file_safe, extract_changelog_version, is_truthy
+from src.common import read_project_file, extract_changelog_version, is_truthy
 from src.scanner import find_readme, find_manifest_files, find_changelog, extract_toml_field, extract_json_string_field, extract_badge_version
 from src.checks.shared import assess_artifacts
 
@@ -39,7 +39,7 @@ export func check_version_consistency(dir_path) {
 
 	# Collect versions from all sources
 	if readme_path != "" {
-		readme_content := read_file_safe(readme_path)
+		readme_content := read_project_file(dir_path, readme_path)
 		badge_ver := extract_badge_version(readme_content)
 		if badge_ver != "" {
 			version_sources["README badge"] = badge_ver
@@ -49,7 +49,7 @@ export func check_version_consistency(dir_path) {
 	mut m := 0
 	while m < len(manifest_files) {
 		manifest_path := manifest_files[m]
-		manifest_content := read_file_safe(manifest_path)
+		manifest_content := read_project_file(dir_path, manifest_path)
 		mut m_ver := ""
 		mut is_toml_manifest := 0
 		if is_truthy(ends_with(manifest_path, "kennel.toml")) == 1 { is_toml_manifest = 1 }
@@ -70,7 +70,7 @@ export func check_version_consistency(dir_path) {
 	}
 
 	if changelog_path != "" {
-		changelog_content := read_file_safe(changelog_path)
+		changelog_content := read_project_file(dir_path, changelog_path)
 		cl_ver := extract_changelog_version(changelog_content)
 		if cl_ver != "" {
 			version_sources[changelog_path] = cl_ver

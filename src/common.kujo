@@ -150,8 +150,38 @@ export func artifact_exceeds_scan_limit(path) {
 	}
 }
 
+# Canonical native separators keep a literal backslash on POSIX distinct
+# from a path component separator. Return "." when the target is the root.
+export func project_relative_path(root_path, candidate_path) {
+	try {
+		root := path_absolute(root_path)
+		candidate := path_absolute(candidate_path)
+		if type(root) != "string" || type(candidate) != "string" { return "" }
+		if candidate == root { return "." }
+		marker := "concord-root-boundary"
+		boundary := join_path(root, marker)
+		prefix := substring(boundary, 0, len(boundary) - len(marker))
+		if starts_with(candidate, prefix) { return substring(candidate, len(prefix), len(candidate)) }
+	} except err {
+		return ""
+	}
+	return ""
+}
+
+export func read_project_file(root_path, artifact_path) {
+	relative := project_relative_path(root_path, artifact_path)
+	if relative == "" || relative == "." { return "" }
+	try {
+		content := read_file_beneath(root_path, relative, scan_artifact_limit_bytes())
+		if type(content) == "string" { return content }
+	} except err {
+		return ""
+	}
+	return ""
+}
+
 export func read_file_safe(path) {
-	if is_truthy(file_exists(path)) == 0 {
+	if is_truthy(path_is_file(path)) == 0 {
 		return ""
 	}
 	if artifact_exceeds_scan_limit(path) == 1 {

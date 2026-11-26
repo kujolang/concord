@@ -1,6 +1,6 @@
 # Concord — Example validity checks
 
-from src.common import read_file_safe, is_truthy
+from src.common import read_project_file, is_truthy
 from src.scanner import find_readme, discover_example_files, extract_fenced_commands
 from src.scanner import option_reference_value
 from src.checks.shared import assess_artifacts, discovery_limit_finding
@@ -55,7 +55,7 @@ export func check_example_validity(dir_path, kujo_bin) {
 
 	# Check 2: Example commands reference real files
 	if readme_path != "" {
-		readme_content := read_file_safe(readme_path)
+		readme_content := read_project_file(dir_path, readme_path)
 		readme_commands := extract_fenced_commands(readme_content)
 
 		mut i := 0
@@ -119,7 +119,7 @@ export func check_example_validity(dir_path, kujo_bin) {
 	mut has_examples := len(example_files) > 0
 	if has_examples {
 		if readme_path != "" {
-			readme_content := read_file_safe(readme_path)
+			readme_content := read_project_file(dir_path, readme_path)
 			mut e := 0
 			while e < len(example_files) {
 				example_name := example_files[e]
