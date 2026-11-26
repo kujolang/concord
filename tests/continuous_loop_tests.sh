@@ -16,6 +16,7 @@ set -euo pipefail
 command_name="${4:-}"
 output_path=""
 format="markdown"
+target=""
 index=1
 while [[ "$index" -le "$#" ]]; do
 	value="${!index}"
@@ -25,12 +26,19 @@ while [[ "$index" -le "$#" ]]; do
 	elif [[ "$value" == "--format" ]]; then
 		index=$((index + 1))
 		format="${!index}"
+	elif [[ "$value" == "--dir" ]]; then
+		index=$((index + 1))
+		target="${!index}"
 	fi
 	index=$((index + 1))
 done
 
 if [[ "$command_name" == "scan" ]]; then
 	if [[ "$format" == "json" ]]; then
+		if [[ "$target" == */bad-json ]]; then
+			printf 'invalid fixture JSON\n' > "$output_path"
+			exit 0
+		fi
 		content='{"summary":{"total_findings":1,"highest_severity":"high"},"findings":[{"severity":"high"}]}'
 	else
 		content='# Concord Drift Report'
@@ -45,8 +53,9 @@ if [[ "$command_name" == "tasks" ]]; then
 fi
 
 if [[ "$command_name" == "check" ]]; then
+	if [[ "$target" == */broken-check ]]; then exit 2; fi
 	printf '[]\n'
-	exit 3
+	exit 0
 fi
 
 exit 2
@@ -107,5 +116,31 @@ set -e
 
 [[ "$missing_value_status" == "2" ]]
 [[ "$negative_value_status" == "2" ]]
+
+mkdir -p "$test_root/bad-json" "$test_root/broken-check"
+mixed_matrix="$test_root/mixed.txt"
+printf '%s\n%s\n%s' "$test_root/bad-json" "$test_root/broken-check" "$fixture_dir" > "$mixed_matrix"
+CONCORD_LOOP_ROOT="$test_root/invalid-reports" KUJO_BIN="$fake_kujo" \
+	"$repo_root/scripts/concord_continuous_loop.sh" --repos-file "$mixed_matrix" --iterations 01 --trend-max-records 008 >/dev/null 2>&1
+mixed_run="$(find "$test_root/invalid-reports/runs" -mindepth 1 -maxdepth 1 -type d | head -1)"
+jq -e '(.repos | map(.status)) == ["scan_failed","artifact_failed","ok"] and .gate_failed' "$mixed_run/gate-summary.json" >/dev/null
+grep -F '1 high, 0 critical' "$mixed_run/upstream-issue-drafts.md" >/dev/null
+
+set +e
+CONCORD_LOOP_ROOT="$test_root/overflow" KUJO_BIN="$fake_kujo" \
+	"$repo_root/scripts/concord_continuous_loop.sh" --repos-file "$repos_file" --iterations 18446744073709551616 >/dev/null 2>&1
+overflow_status=$?
+set -e
+[[ "$overflow_status" == 2 ]]
+
+for fixture_runner in 1 2; do
+	(CONCORD_LOOP_ROOT="$test_root/concurrent" KUJO_BIN="$fake_kujo" \
+		"$repo_root/scripts/concord_continuous_loop.sh" --repos-file "$repos_file" --trend-max-records 10 >/dev/null 2>&1) &
+	if [[ "$fixture_runner" == 1 ]]; then first_pid=$!; else second_pid=$!; fi
+done
+wait "$first_pid"
+wait "$second_pid"
+jq -se 'length == 2 and all(.[]; .status == "ok")' "$test_root/concurrent/trend/scan-trend.jsonl" >/dev/null
+[[ ! -e "$test_root/concurrent/.publish.lock" ]]
 
 echo "continuous loop tests passed"
