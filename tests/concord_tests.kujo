@@ -375,6 +375,22 @@ func test_fix_tasks() {
 	check(contains(tasks, "# Concord Fix Tasks") == 1, "generate_fix_tasks produces task cards")
 	check(contains(tasks, "Test finding") == 1, "generate_fix_tasks includes finding title")
 
+	mut mixed := []
+	severities := ["low", "unknown", "critical", "high", "medium", "high", "other"]
+	for i in range(0, len(severities)) {
+		mut finding := findings[0]
+		finding["severity"] := severities[i]
+		finding["id"] := "order-" + to_string(i)
+		mixed = push(mixed, finding)
+	}
+	mut ordered_ids := []
+	for line in split(generate_fix_tasks(mixed), "\n") {
+		if contains(line, "| **Finding ID** |") == 1 {
+			ordered_ids = push(ordered_ids, trim(split(line, "|")[2]))
+		}
+	}
+	check(to_json(ordered_ids) == to_json(["order-2", "order-3", "order-5", "order-4", "order-0", "order-1", "order-6"]), "fix tasks preserve severity ranking and tie order")
+
 	mut empty_findings := []
 	mut empty_tasks := generate_fix_tasks(empty_findings)
 	check(contains(empty_tasks, "No fix tasks needed") == 1, "generate_fix_tasks handles empty")

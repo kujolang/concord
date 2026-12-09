@@ -21,46 +21,15 @@ export func generate_fix_tasks(findings) {
 		return report
 	}
 
-	# Sort findings by severity (high to low)
-	mut ordered := []
-	mut remaining := []
-	mut i := 0
-	while i < len(findings) {
-		remaining = push(remaining, findings[i])
-		i = i + 1
+	# Severity weights are bounded to 0–4. Buckets keep scan order within each weight.
+	mut by_weight := [[], [], [], [], []]
+	for finding in findings {
+		weight := severity_weight(finding["severity"])
+		by_weight[weight] := push(by_weight[weight], finding)
 	}
-
-	# Simple insertion sort by severity weight
-	mut j := 0
-	while j < len(remaining) {
-		f := remaining[j]
-		mut inserted := 0
-		mut k := 0
-		while k < len(ordered) {
-			if severity_weight(f["severity"]) > severity_weight(ordered[k]["severity"]) {
-				# Insert before k
-				mut new_ordered := []
-				mut x := 0
-				while x < k {
-					new_ordered = push(new_ordered, ordered[x])
-					x = x + 1
-				}
-				new_ordered = push(new_ordered, f)
-				mut y := k
-				while y < len(ordered) {
-					new_ordered = push(new_ordered, ordered[y])
-					y = y + 1
-				}
-				ordered = new_ordered
-				inserted = 1
-				break
-			}
-			k = k + 1
-		}
-		if inserted == 0 {
-			ordered = push(ordered, f)
-		}
-		j = j + 1
+	mut ordered := []
+	for weight in [4, 3, 2, 1, 0] {
+		ordered = concat(ordered, by_weight[weight])
 	}
 
 	report = append_lines(report, [
@@ -70,12 +39,13 @@ export func generate_fix_tasks(findings) {
 		""
 	])
 
+	mut cards := []
 	mut task_num := 1
 	mut idx := 0
 	while idx < len(ordered) {
 		f := ordered[idx]
 
-		report = append_lines(report, [
+		mut card := append_lines("", [
 			"### Task " + to_string(task_num) + ": " + severity_emoji(f["severity"]) + " " + markdown_text(f["title"]),
 			"",
 			"| Field | Value |",
@@ -93,12 +63,12 @@ export func generate_fix_tasks(findings) {
 		])
 		if f["target_artifact"] != "(none)" {
 			if f["target_artifact"] != "(multiple)" {
-				report = append_lines(report, [
+				card = append_lines(card, [
 					"- " + markdown_code(f["target_artifact"])
 				])
 			}
 		}
-		report = append_lines(report, [
+		card = append_lines(card, [
 			"",
 			"**Suggested Fix:** " + markdown_text(f["suggested_fix"]),
 			"",
@@ -108,9 +78,10 @@ export func generate_fix_tasks(findings) {
 			""
 		])
 
+		cards = push(cards, card)
 		task_num = task_num + 1
 		idx = idx + 1
 	}
 
-	return report
+	return report + join(cards, "")
 }
