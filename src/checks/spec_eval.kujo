@@ -77,47 +77,40 @@ export func check_spec_eval(dir_path) {
 		})
 	}
 
-	# Check 3: Spec acceptance criteria vs eval checks
-	mut has_spec := len(spec_files) > 0
-	mut has_eval := len(eval_files) > 0
-	if has_spec {
-		if has_eval {
-			mut s := 0
-			while s < len(spec_files) {
-				spec_content := read_project_file(dir_path, spec_files[s])
-				# Extract acceptance criteria from spec
-				mut criteria_matches := regex_find_all(spec_content, "acceptance_criteria:")
-				mut has_criteria := len(criteria_matches) > 0
+	# Eval check-name detection is independent of the Spec. Keep only the
+	# indices that need a finding and preserve the existing per-Spec order.
+	if len(spec_files) > 0 && len(eval_files) > 0 {
+		mut empty_evals := []
+		mut e := 0
+		while e < len(eval_files) {
+			content := read_project_file(dir_path, eval_files[e])
+			if len(regex_find_all(content, "\"name\":\\s*\"([^\"]+)\"")) == 0 {
+				empty_evals = push(empty_evals, e)
+			}
+			e = e + 1
+		}
 
-				# Check each eval file for check names
-				mut e := 0
-				while e < len(eval_files) {
-					eval_content := read_project_file(dir_path, eval_files[e])
-					mut check_count := 0
-					# Count "name" fields that look like check names
-					mut name_matches := regex_find_all(eval_content, "\"name\":\\s*\"([^\"]+)\"")
-					check_count = len(name_matches)
-
-				if check_count == 0 {
-					findings = push(findings, {
-						"id": "spec-eval-empty-eval-" + to_string(e),
-						"severity": "medium",
-						"confidence": "medium",
-						"category": "spec-eval-alignment",
-						"title": "Eval file has no check definitions",
-						"summary": "Eval file exists but contains no check names.",
-						"source_artifact": spec_files[s],
-						"target_artifact": eval_files[e],
-						"expected": "Eval files should contain named checks.",
-						"actual": "No check names found in " + eval_files[e],
-						"suggested_fix": "Add check definitions to the eval suite.",
-						"human_review_required": false
-					})
-				}
-				e = e + 1
+		for spec_path in spec_files {
+			spec_content := read_project_file(dir_path, spec_path)
+			for eval_index in empty_evals {
+				eval_path := eval_files[eval_index]
+				findings = push(findings, {
+					"id": "spec-eval-empty-eval-" + to_string(eval_index),
+					"severity": "medium",
+					"confidence": "medium",
+					"category": "spec-eval-alignment",
+					"title": "Eval file has no check definitions",
+					"summary": "Eval file exists but contains no check names.",
+					"source_artifact": spec_path,
+					"target_artifact": eval_path,
+					"expected": "Eval files should contain named checks.",
+					"actual": "No check names found in " + eval_path,
+					"suggested_fix": "Add check definitions to the eval suite.",
+					"human_review_required": false
+				})
 			}
 
-			if !has_criteria {
+			if len(regex_find_all(spec_content, "acceptance_criteria:")) == 0 {
 				findings = push(findings, {
 					"id": "spec-eval-no-criteria",
 					"severity": "medium",
@@ -125,7 +118,7 @@ export func check_spec_eval(dir_path) {
 					"category": "spec-eval-alignment",
 					"title": "Spec has no acceptance criteria",
 					"summary": "Spec file exists but contains no acceptance_criteria section.",
-					"source_artifact": spec_files[s],
+					"source_artifact": spec_path,
 					"target_artifact": "(none)",
 					"expected": "Spec files should include acceptance criteria.",
 					"actual": "No acceptance_criteria found in spec.",
@@ -133,8 +126,6 @@ export func check_spec_eval(dir_path) {
 					"human_review_required": false
 				})
 			}
-			s = s + 1
-		}
 		}
 	}
 
